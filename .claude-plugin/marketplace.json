@@ -1,0 +1,20 @@
+{
+  "name": "nax-toolkit",
+  "description": "Marketplace hosting the nax-toolkit plugin (operational skills for nax projects).",
+  "owner": {
+    "name": "nathapp",
+    "email": "374154234+nathapp-dev@users.noreply.github.com"
+  },
+  "plugins": [
+    {
+      "name": "nax-toolkit",
+      "description": "A toolkit of operational skills for nax projects. Currently bundles nax-setup.",
+      "version": "0.1.0",
+      "source": "./",
+      "author": {
+        "name": "nathapp",
+        "email": "374154234+nathapp-dev@users.noreply.github.com"
+      }
+    }
+  ]
+}
