@@ -31,17 +31,25 @@ Fill `quality.commands.*` and `review.commands.*` from the row for the detected 
 
 ### `testScoped` — per-language scoped-run idiom
 
-`testScoped` runs only the tests touching changed files (nax substitutes the `{{files}}` token with changed paths). The JS `--filter=[HEAD^1]` form is **turbo-only** — do not use it elsewhere. Per language:
+`testScoped` runs only the given test files: nax puts their paths, quoted and separated by spaces, in place of `{{files}}`. Agents call it with files of their own too, so a form without `{{files}}` refuses them. Per language:
 
 | Language | `testScoped` | Token semantics |
 |:--|:--|:--|
-| TS/JS (turbo) | `<pm> run test -- --filter=[HEAD^1]` | turbo affected-graph; no `{{files}}` |
-| TS/JS (jest/vitest direct) | `<pm-dlx> jest {{files}} --passWithNoTests` / `vitest run {{files}}` *(add `--config <path>` if the repo uses a non-default jest/vitest config)* | `{{files}}` = space-separated changed file paths |
+| Monorepo root (turbo/nx) | *leave out* | the orchestrator takes no files; each package's override has its own scoped command. `test` must name `turbo` or `nx` |
+| TS/JS (jest/vitest direct) | `<pm-dlx> jest {{files}} --passWithNoTests` / `vitest run {{files}}` *(add `--config <path>` if the repo uses a non-default jest/vitest config)*; bun: `bun test {{files}}` | `{{files}}` = space-separated changed file paths |
 | Python (pytest) | `<run> pytest {{files}}` | `{{files}}` = changed paths; pytest accepts file paths and `::node` ids |
-| Go | `go test {{files}}` — or, if `{{files}}` resolves to packages, `go test ./...` | Go tests run per-**package**, not per-file; `go test <file>` needs all files in the package, so package-scoped (`./pkg/...`) is safer. When unsure, set it equal to `test`. |
-| Rust | `cargo test` (full) — or `cargo test --test {{files}}` for integration tests only | cargo has no per-file run; it scopes by test target/name, not path. Full-suite is the safe default. |
+| Go | `sh -c 'go test $(for f; do dirname "./$f"; done \| sort -u)' sh {{files}}` *(the `\|` is a plain pipe; the JSON form is below)* | runs the packages that hold the files. Plain `go test {{files}}` fails to build when a test needs the rest of its package, and refuses files of two packages |
+| Rust | *leave out* | cargo takes test names, not paths. nax then runs the full suite as the scoped step |
 
-**Rule:** if a language has no clean per-file scoped form (Go, Rust), set `testScoped` equal to `test` rather than inventing a path-based command that the toolchain can't honor. Over-running is correct; a broken scoped command is not.
+The Go form as it stands in JSON (paths with spaces are not supported; it needs a POSIX shell):
+
+```jsonc
+"testScoped": "sh -c 'go test $(for f; do dirname \"./$f\"; done | sort -u)' sh {{files}}"
+```
+
+**Rule:** a scoped command takes `{{files}}`, or is left out. Never set it equal to `test`: it scopes nothing, and nax warns about it. Leaving it out is right only for cargo and for a root that names turbo/nx. For any other runner nax then guesses, by putting the files in place of the last path in `test`, or after it. Whatever you choose, run it once with a real file (`verification-checklist.md`, step 3).
+
+What a missing form costs: agent, scoped gate and full-suite gate each run the whole suite, so a 7-minute suite takes over 20 minutes per story pass. Measure it and tell the user.
 
 ### Turning a gate off (omit the command — there is no flag)
 
