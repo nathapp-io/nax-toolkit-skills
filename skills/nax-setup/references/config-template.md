@@ -20,7 +20,7 @@ Commands call the language's toolchain/scripts directly. This is the whole setup
     "commands": {
       // fill ONLY the gates that exist for this language; omit the rest
       "test": "<from matrix>",
-      "testScoped": "<from matrix, or same as test for single repo>",
+      "testScoped": "<from matrix, with {{files}}; omit for cargo>",
       "typecheck": "<from matrix, or omit if language has none>",
       "lint": "<from matrix>"
     },
@@ -52,7 +52,7 @@ Commands call the language's toolchain/scripts directly. This is the whole setup
 ```jsonc
 "quality": {
   "commands": {
-    "test": "npm run test", "testScoped": "npm run test",
+    "test": "npm run test", "testScoped": "npx jest {{files}} --passWithNoTests",
     "typecheck": "npm run type-check", "lint": "npm run lint"
   },
   "lintOutput": { "format": "auto" }
@@ -66,7 +66,8 @@ Commands call the language's toolchain/scripts directly. This is the whole setup
 ```jsonc
 "quality": {
   "commands": {
-    "test": "go test ./...", "testScoped": "go test ./...",
+    "test": "go test ./...",
+    "testScoped": "sh -c 'go test $(for f; do dirname \"./$f\"; done | sort -u)' sh {{files}}",
     "lint": "golangci-lint run"
   },
   "lintOutput": { "format": "text" }
@@ -90,11 +91,11 @@ Commands call the language's toolchain/scripts directly. This is the whole setup
 "execution": { "smartTestRunner": { "testFilePatterns": ["**/test_*.py","**/*_test.py"] } }
 ```
 
-**Rust (cargo):** build/check IS the typecheck; clippy is lint.
+**Rust (cargo):** build/check IS the typecheck; clippy is lint. No `testScoped`: cargo takes no test files, so every scoped run is the full suite.
 ```jsonc
 "quality": {
   "commands": {
-    "test": "cargo test", "testScoped": "cargo test",
+    "test": "cargo test",
     "lint": "cargo clippy"
   },
   "lintOutput": { "format": "text" }
@@ -108,7 +109,7 @@ Commands call the language's toolchain/scripts directly. This is the whole setup
 
 ## B. Monorepo (orchestrator- or workspace-driven)
 
-Root commands drive the workspace. **JS/TS:** prefer root passthrough scripts over `npx turbo` so the pinned local orchestrator is used. **Go/Rust:** the toolchain spans the workspace natively (`go test ./...`, `cargo test --workspace`). Per-package overrides live in `.nax/mono/` (see `mono-config-template.md`) — detect each package's language independently.
+Root commands drive the workspace. **JS/TS:** prefer root passthrough scripts for build, typecheck and lint. `test` names the orchestrator itself, as nax must see `turbo` or `nx` in it to keep test files away from it. **Go/Rust:** the toolchain spans the workspace natively (`go test ./...`, `cargo test --workspace`). Per-package overrides live in `.nax/mono/` (see `mono-config-template.md`) — detect each package's language independently.
 
 ```jsonc
 {
@@ -116,8 +117,8 @@ Root commands drive the workspace. **JS/TS:** prefer root passthrough scripts ov
   "version": 1,
   "quality": {
     "commands": {
-      "test": "<pm> run test",                          // JS/turbo; or "go test ./..." / "cargo test --workspace"
-      "testScoped": "<pm> run test -- --filter=[HEAD^1]",   // turbo; nx uses the affected form
+      "test": "<pm-dlx> turbo test",                    // or "<pm-dlx> nx run-many -t test" / "go test ./..." / "cargo test --workspace"
+      // no testScoped for turbo/nx/cargo: the per-package overrides scope. A Go root takes the form from the matrix.
       "typecheck": "<pm> run type-check",               // omit if no package has a typecheck gate
       "lint": "<pm> run lint"
     },

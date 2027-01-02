@@ -25,23 +25,34 @@ nx run-many -t type-check --dry-run
 
 Non-JS workspaces (Go/Cargo): confirm the workspace command spans the members — `go build ./...` / `cargo test --workspace` enumerate every package (`go list ./...` / `cargo metadata` to list members).
 
-## 3. One real gate runs green (always)
+## 3. Every command runs, and is timed (always)
 
-Run a real gate **in the repo's own language** from the repo root and confirm exit 0. Pick the cheapest gate that actually exists:
+Run each configured command once, with `time`, and note exit code and duration: `lint`, `typecheck`, `build`, `testScoped`, then `test`. Root commands run from the repo root; **[mono]** a package's commands run from its directory. In a large monorepo, do every `testScoped`, and the rest for one package of each language.
 
 ```bash
-# TypeScript:  timeout 120 npm run type-check
-# JavaScript:  timeout 120 npm run lint
-# Python:      timeout 120 uv run ruff check      (or: uv run pytest -q)
-# Go:          timeout 120 go build ./...         (build IS the typecheck)
-# Rust:        timeout 120 cargo check
-# Make-based:  timeout 120 make <target>
-# expect exit 0
+# testScoped: put one real test file in place of {{files}}, its path relative to where the command runs
+time npx jest 'src/foo.spec.ts' --passWithNoTests
+time uv run pytest 'tests/test_foo.py'
+time sh -c 'go test $(for f; do dirname "./$f"; done | sort -u)' sh 'pkg/foo_test.go'
 ```
 
-- **[mono]** Pick the fastest gate + one leaf package (JS: `... --filter=<pkg>`; Go/Rust: run from the package dir).
+- **Scoped must really be scoped.** The output names that file (Go: its package) and not the whole suite, and at least one test ran. `--passWithNoTests` exits 0 for a path that matches nothing.
+- **A command that is missing** means the wiring is wrong: fix it before continuing. A command that runs and finds real failures is wired correctly: report them to the user and leave the code alone.
+- **A test that needs a service** you cannot start: say that it was not run. Do not guess a time.
 
-If it fails because a command/script is missing, the wiring is wrong — fix before continuing.
+**No scoped-command warning:**
+
+```bash
+nax config -d <repo> 2>&1 | grep 'testScoped .*\(equals\|declares no\)'   # expect no match
+# [mono] nax config reads only the root, so check the packages too; each line printed is a fault:
+find .nax/mono -name config.json | while read -r f; do
+  jq -r --arg f "$f" '.quality.commands // {} | select(.testScoped != null)
+    | select(.testScoped == .test or (.testScoped | tostring | contains("{{files}}") | not))
+    | "\($f): testScoped cannot scope"' "$f"
+done
+```
+
+**Timeout fit.** The gates stop a full suite after 600 s by default (`execution.regressionGate.timeoutSeconds`, `execution.rectification.fullSuiteTimeoutSeconds`). If the suite took over half of that, warn the user and propose a higher value: a busy machine can double the time, and the regression gate lets a timeout pass unless `acceptOnTimeout` is `false`.
 
 ## 4. Command-existence audit (always)
 
@@ -62,7 +73,8 @@ No command may reference a script/binary/target that does not exist. **Also conf
 - Python: tools that need the managed env carry the `uv run`/`poetry run` prefix.
 - Non-JS: `lintOutput.format` is `"text"` (or `"none"`), not `"auto"`.
 - No removed keys: `nax config -d <repo>` prints no `has been removed` warning (`acceptance`, `quality.typecheckOutput`, `lintFix`/`formatFix` and the other pipeline-only keys). `nax config` reads only the root config, so for a monorepo also run `grep -rnE '"(acceptance|typecheckOutput|lintFix|formatFix)"' .nax/mono` and expect no match.
-- [mono] Scoped flag passthrough works (JS): `<pm> run test -- --filter=...` actually forwards `--filter` (verify with `--dry-run`).
+- [mono] With turbo/nx, the root `test` names `turbo` or `nx`, and the root has no `testScoped`.
+- `context.md` has the command for a single test file, and it is one you ran in step 3.
 
 ## 6. Shape sanity (always)
 

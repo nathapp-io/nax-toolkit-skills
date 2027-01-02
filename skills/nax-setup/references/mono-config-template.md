@@ -38,7 +38,7 @@ A Go package in the same monorepo. No `<pm>`, no `typecheck` gate, `text` lint o
     "commands": {
       "build": "go build ./...",
       "test": "go test ./...",
-      "testScoped": "go test ./...",
+      "testScoped": "sh -c 'go test $(for f; do dirname \"./$f\"; done | sort -u)' sh {{files}}",
       "lint": "golangci-lint run"
     },
     "lintOutput": { "format": "text" }
@@ -50,7 +50,7 @@ A Go package in the same monorepo. No `<pm>`, no `typecheck` gate, `text` lint o
 Python (`uv run pytest`/`uv run mypy src`/`uv run ruff check`) and Rust (`cargo test`/`cargo clippy`) packages follow the same pattern — pull their command sets and flags from the language matrix.
 
 ## Tokens
-- `{{files}}` — nax substitutes the changed source/test files for a scoped run.
+- `{{files}}` — nax puts the paths of the test files here, quoted and separated by spaces. An agent can pass its own.
 
 ## Test-framework variants
 
@@ -60,8 +60,8 @@ Python (`uv run pytest`/`uv run mypy src`/`uv run ruff check`) and Rust (`cargo 
 | Vitest | `["**/*.test.ts"]` (check `include`) | `<pm-dlx> vitest run {{files}}` |
 | bun:test | `["**/*.test.ts"]` | `bun test {{files}}` |
 | pytest | `["**/test_*.py", "**/*_test.py"]` | `pytest {{files}}` (or `uv run pytest {{files}}`) |
-| go test | `["**/*_test.go"]` | `go test ./...` (see the language matrix) |
-| cargo test | `["**/tests/**/*.rs", "**/src/**/*.rs"]` | `cargo test` |
+| go test | `["**/*_test.go"]` | the package-directory form in the language matrix |
+| cargo test | `["**/tests/**/*.rs", "**/src/**/*.rs"]` | *leave out* (cargo takes no files) |
 
 Always confirm the real convention from the framework config — do not guess. For Python under `uv`/`poetry`, prefix tool commands with `uv run`/`poetry run`.
 

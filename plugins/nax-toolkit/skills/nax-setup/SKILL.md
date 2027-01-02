@@ -16,6 +16,10 @@ Wire nax into a repo so every quality gate it runs maps to a command that **actu
 
 **Every command nax is configured to run must resolve to a real, runnable command** — a `package.json` script, a `Makefile` target, a language toolchain subcommand (`go test`, `cargo build`, `pytest`), or an installed binary (`golangci-lint`, `ruff`). Confirm it resolves before writing it — or add it. Never copy a config from another repo verbatim without re-checking every command against *this* repo and *this* language.
 
+## Re-run: audit, do not rewrite
+
+If `.nax/config.json` already exists, do not regenerate it. Run step 9 on what is there first, and report per package (root and each `.nax/mono/<pkg>/config.json`): `test`, `testScoped`, the measured times, and every scoped command that is missing, equals `test`, or has no `{{files}}`. Propose the fix from the language matrix, and change the config once the user agrees.
+
 ## Workflow
 
 ### 1. Determine the shape (single vs mono)
@@ -54,8 +58,10 @@ Per the language matrix, some checks **do not exist** for a language (`typecheck
 ### 4. Choose the command form by shape × language
 
 - **Single repo:** commands call the toolchain/scripts directly — `bun run test`, `pytest`, `go test ./...`, `cargo test`. **No `--filter`, no orchestrator.**
-- **Monorepo (JS/TS):** root commands drive the orchestrator — prefer `<pm> run <task>` (root passthrough → pinned local turbo/nx) over `npx turbo <task>`. Scoped: `<pm> run test -- --filter=[HEAD^1]` (turbo) or the nx affected form.
+- **Monorepo (JS/TS):** root commands drive the orchestrator — prefer `<pm> run <task>` (root passthrough → pinned local turbo/nx) over `npx turbo <task>`. **`test` is the exception: name the orchestrator in it** (`<pm-dlx> turbo test`, `<pm-dlx> nx run-many -t test`; this still runs the repo's pinned copy when it is installed). nax knows turbo/nx only by that word, and hands test files to any other command, where turbo takes them for task names. Leave the root `testScoped` out: the per-package overrides of step 6 do the scoping.
 - **Monorepo (non-JS):** root command runs the toolchain across the workspace (`go test ./...`, `cargo test --workspace`); per-package overrides run each package's own command.
+
+**Scoped test command.** `testScoped` is what agents and the per-story gate run, many times per story. Give it `{{files}}` wherever the runner can take files; the form per language is in `references/language-matrix.md`. Never set it equal to `test`: each story then runs the whole suite several times over. Where a runner has no such form (cargo), leave `testScoped` out and tell the user that every scoped run is the full suite, with its measured time (step 9).
 
 ### 5. Write `.nax/config.json` (always)
 
@@ -63,11 +69,21 @@ Covers `name`, `quality` (`commands` + `lintOutput.format`), `review`, `context`
 
 ### 6. Write per-package overrides — MONOREPO ONLY
 
-For each member package, create `.nax/mono/<relative-pkg-path>/config.json`. **Detect that package's own language** and override `quality.commands`, `testFilePatterns` and the lint output format accordingly — a polyglot monorepo has different command sets per package. Use the `{{files}}` token in `testScoped`. Template: `references/mono-config-template.md`. **Skip this step entirely for single-package repos.**
+For each member package, create `.nax/mono/<relative-pkg-path>/config.json`. **Detect that package's own language** and override `quality.commands`, `testFilePatterns` and the lint output format accordingly — a polyglot monorepo has different command sets per package. Every package with tests gets a `testScoped` with `{{files}}` where its runner allows it. Template: `references/mono-config-template.md`. **Skip this step entirely for single-package repos.**
 
 ### 7. constitution.md and context.md (always)
 
 Keep them if already tailored to the repo; otherwise scaffold real, project-specific content (architecture rules, coding standards, testing requirements, forbidden patterns; quick-reference commands; dependency order for monorepos). Use the repo's actual language and idioms — not TS boilerplate in a Go repo.
+
+`context.md` must tell an agent how to test, in the repo's real commands:
+
+- how to run one test file, and one test by name;
+- which directories hold which kind of test (unit, integration, e2e);
+- what needs a database or another service, and how to start it;
+- the slow tests, and why they are slow;
+- anything that must not run in parallel.
+
+Leave out a line that does not apply. For the rest of the file, use the `context-setup` skill.
 
 ### 8. Ignore files — `.gitignore` + `.naxignore` (always)
 
@@ -78,7 +94,9 @@ nax writes generated runtime artifacts into the repo; keep them out of git, and 
 
 ### 9. Verify before claiming done (mandatory)
 
-Run `references/verification-checklist.md`. At minimum: validate every JSON file; for monorepos confirm the orchestrator (or workspace command) resolves each task; **run ONE real gate end-to-end in the repo's own language and confirm exit 0**; re-read every nax command and confirm it resolves to a real script/target/toolchain-subcommand/binary. Never report success on config alone.
+Run `references/verification-checklist.md`. At minimum: validate every JSON file; for monorepos confirm the orchestrator (or workspace command) resolves each task; **run every command you wrote once, `testScoped` with one real test file, and note how long each takes**; confirm `nax config` prints no `testScoped` warning; re-read every nax command and confirm it resolves to a real script/target/toolchain-subcommand/binary. Never report success on config alone.
+
+End with the times, per package: `full suite 412 s, scoped 6 s, lint 9 s, typecheck 21 s`. Say so when the full suite takes over 2 minutes, and name the runner's parallel option (such as pytest-xdist) as a change the user may want in the repo.
 
 ## Common pitfalls
 
@@ -89,6 +107,9 @@ Run `references/verification-checklist.md`. At minimum: validate every JSON file
 - **Wrong `testFilePatterns`** — the schema default `test/**/*.test.ts` is TS-shaped; a pytest repo needs `**/test_*.py`, Go needs `**/*_test.go`. Read the framework's real convention.
 - **Output-format mismatch** — leaving `lintOutput.format` on `"auto"` for Go/Rust/Python makes nax try to parse golangci/clippy/ruff output as ESLint JSON. Set `"text"`.
 - **Missing env-manager prefix** — bare `pytest` in a `uv`/`poetry` repo can fail "command not found"; use `uv run pytest`.
+- **`testScoped` equal to `test`**, or without `{{files}}` - every scoped run is then the full suite. nax warns at config load, for the root config only.
+- **Turbo/nx hidden behind `<pm> run test`** at a monorepo root - nax does not see the orchestrator and gives it test files. Name it in `test`.
+- **Go without `testScoped`** - nax then runs `go test <file>`, which does not build when the test needs the rest of its package.
 - **Setting `test` to `build`** (tests never run); copying a bun config into an npm repo (`bunx`→fails).
 - **Blanket-ignoring `.nax/` in `.gitignore`** — that untracks `config.json` and specs you want committed. Ignore only the generated artifacts (`references/ignore-files.md`), not the whole tree.
 - **Skipping the ignore files** — manual setup never runs `nax init`, so nothing writes the `.gitignore` nax section or the `.naxignore`. Write both in step 8; don't assume `nax init` did it.
